@@ -24,6 +24,21 @@ interface IslandEvent {
   ts: number;
 }
 
+interface Weather {
+  temp: number;
+  code: number;
+  city: string;
+  updatedAt: number;
+}
+
+interface SysStats {
+  cpu: number;
+  memUsed: number;
+  memTotal: number;
+  diskFree: number;
+  diskTotal: number;
+}
+
 interface Settings {
   topOffset: number;
   opacity: number;
@@ -40,7 +55,7 @@ const sizeOf = (phase: Phase, idleWidth: number) =>
     ? { w: idleWidth, h: 44 }
     : phase === "hover"
       ? { w: Math.max(400, idleWidth + 80), h: 156 }
-      : { w: Math.max(440, idleWidth + 120), h: 342 };
+      : { w: Math.max(440, idleWidth + 120), h: 424 };
 
 const DEMO_MEDIA: MediaInfo = {
   title: "Nightcall",
@@ -57,6 +72,87 @@ const DEMO_EVENTS: IslandEvent[] = [
   { id: 2, kind: "download", text: "下载完成：ubuntu-24.04.iso", data: {}, ts: Date.now() - 180_000 },
   { id: 1, kind: "todo", text: "当前任务：写周报", data: {}, ts: Date.now() - 420_000 },
 ];
+
+const DEMO_WEATHER: Weather = { temp: 22, code: 1, city: "上海", updatedAt: Date.now() };
+const DEMO_STATS: SysStats = {
+  cpu: 34,
+  memUsed: 11.2 * 1024 ** 3,
+  memTotal: 32 * 1024 ** 3,
+  diskFree: 212 * 1024 ** 3,
+  diskTotal: 512 * 1024 ** 3,
+};
+
+/** WMO 天气码 → 图标 + 中文描述 */
+function weatherLabel(code: number): { icon: string; text: string } {
+  if (code === 0) return { icon: "☀", text: "晴" };
+  if (code <= 2) return { icon: "🌤", text: "多云" };
+  if (code === 3) return { icon: "☁", text: "阴" };
+  if (code === 45 || code === 48) return { icon: "🌫", text: "雾" };
+  if (code >= 51 && code <= 57) return { icon: "🌦", text: "毛毛雨" };
+  if (code >= 61 && code <= 67) return { icon: "🌧", text: "雨" };
+  if (code >= 71 && code <= 77) return { icon: "🌨", text: "雪" };
+  if (code >= 80 && code <= 82) return { icon: "🌦", text: "阵雨" };
+  if (code === 85 || code === 86) return { icon: "🌨", text: "阵雪" };
+  if (code >= 95) return { icon: "⛈", text: "雷雨" };
+  return { icon: "·", text: "—" };
+}
+
+/** 带超时的 fetch：外部接口（尤其定位）不能无限挂着 */
+function fetchJson(url: string, ms = 6000): Promise<any> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), ms);
+  return fetch(url, { signal: ctrl.signal })
+    .then((r) => r.json())
+    .catch(() => null)
+    .finally(() => window.clearTimeout(timer));
+}
+
+/** 天气走前端 fetch：Open-Meteo 免 key，也就不必在 Rust 里带 TLS 依赖 */
+async function fetchWeather(city: string): Promise<Weather | null> {
+  let lat: number | null = null;
+  let lon: number | null = null;
+  let name = city || "北京";
+
+  if (city) {
+    const g = await fetchJson(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`
+    );
+    const hit = g?.results?.[0];
+    if (hit) {
+      lat = hit.latitude;
+      lon = hit.longitude;
+      name = hit.name ?? city;
+    }
+  } else {
+    // 没设城市就用 IP 定位，失败退回北京
+    const ip = await fetchJson("https://ipapi.co/json/", 4000);
+    if (typeof ip?.latitude === "number") {
+      lat = ip.latitude;
+      lon = ip.longitude;
+      name = ip.city ?? "本地";
+    } else {
+      lat = 39.9042;
+      lon = 116.4074;
+      name = "北京";
+    }
+  }
+
+  if (lat === null || lon === null) return null;
+
+  const w = await fetchJson(
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`
+  );
+  if (!w?.current) return null;
+
+  return {
+    temp: Math.round(w.current.temperature_2m),
+    code: Number(w.current.weather_code ?? 0),
+    city: name,
+    updatedAt: Date.now(),
+  };
+}
+
+const fmtGB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(0)}G`;
 
 const clockText = () => {
   const d = new Date();
@@ -87,6 +183,8 @@ export default function App() {
   });
   const [now, setNow] = useState(clockText());
   const [localPos, setLocalPos] = useState(0);
+  const [weather, setWeather] = useState<Weather | null>(demo ? DEMO_WEATHER : null);
+  const [stats, setStats] = useState<SysStats | null>(demo ? DEMO_STATS : null);
 
   // 预览模式下给 body 加个标记，用深色底模拟桌面
   useEffect(() => {
@@ -165,6 +263,62 @@ export default function App() {
 
     return () => offs.forEach((off) => off());
   }, [demo]);
+
+  /* ---------- 天气：缓存 30 分钟，只在展开态刷新 ---------- */
+  useEffect(() => {
+    if (demo) return;
+    const KEY = "shadowmoon.island.weather";
+    const TTL = 30 * 60 * 1000;
+
+    const cached = (): Weather | null => {
+      try {
+        const raw = JSON.parse(localStorage.getItem(KEY) ?? "null");
+        if (raw && Date.now() - raw.updatedAt < TTL) return raw as Weather;
+      } catch {
+        /* 忽略坏缓存 */
+      }
+      return null;
+    };
+
+    const hit = cached();
+    if (hit) {
+      setWeather(hit);
+      return;
+    }
+    if (phase !== "expanded") return; // 收起时不浪费请求
+
+    void fetchWeather("")
+      .then((w) => {
+        if (!w) return;
+        setWeather(w);
+        try {
+          localStorage.setItem(KEY, JSON.stringify(w));
+        } catch {
+          /* 配额满也无所谓 */
+        }
+      })
+      .catch(() => undefined);
+  }, [demo, phase]);
+
+  /* ---------- 性能：2 秒采一次，只在展开态跑 ---------- */
+  useEffect(() => {
+    if (demo || phase !== "expanded") return;
+    let alive = true;
+    const tick = () => {
+      void invoke<SysStats>("sys_stats")
+        .then((s) => alive && setStats(s))
+        .catch(() => undefined);
+    };
+    // 第一次采样只是基线，紧接着再采一次才有 CPU 差值
+    tick();
+    const warm = window.setTimeout(tick, 300);
+    const id = window.setInterval(tick, 2000);
+    return () => {
+      alive = false;
+      window.clearTimeout(warm);
+      window.clearInterval(id);
+    };
+  }, [demo, phase]);
 
   /* ---------- 播放进度本地推进（不依赖轮询频率） ---------- */
   useEffect(() => {
@@ -271,7 +425,38 @@ export default function App() {
           </div>
         )}
 
-        {/* ---------- 展开：事件流 ---------- */}
+        {/* ---------- 展开：信息行 + 事件流 ---------- */}
+        {phase === "expanded" && (
+          <>
+            <div className="info-row">
+              <div className="info-cell weather">
+                <span className="ico">{weather ? weatherLabel(weather.code).icon : "·"}</span>
+                <b className="mono">{weather ? `${weather.temp}°` : "--"}</b>
+                <span className="sub">{weather ? `${weatherLabel(weather.code).text} · ${weather.city}` : t("天气")}</span>
+              </div>
+              <div className="info-cell">
+                <span className="label">CPU</span>
+                <b className="mono">{stats ? `${stats.cpu.toFixed(0)}%` : "--"}</b>
+                <div className="mini-rail"><i style={{ width: `${Math.min(100, stats?.cpu ?? 0)}%` }} /></div>
+              </div>
+              <div className="info-cell">
+                <span className="label">{t("内存")}</span>
+                <b className="mono">
+                  {stats ? `${Math.round((stats.memUsed / Math.max(1, stats.memTotal)) * 100)}%` : "--"}
+                </b>
+                <span className="sub mono">
+                  {stats ? `${fmtGB(stats.memUsed)}/${fmtGB(stats.memTotal)}` : ""}
+                </span>
+              </div>
+              <div className="info-cell">
+                <span className="label">{t("磁盘")}</span>
+                <b className="mono">{stats ? fmtGB(stats.diskFree) : "--"}</b>
+                <span className="sub">{t("可用")}</span>
+              </div>
+            </div>
+          </>
+        )}
+
         {phase === "expanded" && (
           <div className="feed">
             <div className="feed-head">

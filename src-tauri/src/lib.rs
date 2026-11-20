@@ -291,6 +291,101 @@ fn media_act(action: String) -> Result<(), String> {
     media_control(&action)
 }
 
+/* ================= 性能监控 ================= */
+
+#[derive(Debug, Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+struct SysStats {
+    /// CPU 占用率 0~100（两次采样之间的差值）
+    cpu: f64,
+    /// 物理内存已用 / 总量（字节）
+    mem_used: u64,
+    mem_total: u64,
+    /// 系统盘剩余 / 总量（字节）
+    disk_free: u64,
+    disk_total: u64,
+}
+
+/// 上一次的 (idle, kernel, user) 累计时间，用于算 CPU 差值。
+static LAST_CPU: std::sync::Mutex<Option<(u64, u64, u64)>> = std::sync::Mutex::new(None);
+
+fn filetime_to_u64(ft: windows::Win32::Foundation::FILETIME) -> u64 {
+    ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64
+}
+
+/// 读一次系统累计时间（100ns 单位）。
+fn cpu_times() -> Option<(u64, u64, u64)> {
+    use windows::Win32::Foundation::FILETIME;
+    use windows::Win32::System::Threading::GetSystemTimes;
+    let mut idle = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
+    Some((
+        filetime_to_u64(idle),
+        filetime_to_u64(kernel),
+        filetime_to_u64(user),
+    ))
+}
+
+/// CPU 占用率：两次采样之间「非空闲时间 / 总时间」。
+/// kernel 时间包含 idle，所以总量 = kernel + user 的增量。
+fn cpu_percent() -> f64 {
+    let Some(now) = cpu_times() else { return 0.0 };
+    let mut guard = match LAST_CPU.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let Some(prev) = *guard else {
+        *guard = Some(now);
+        return 0.0;
+    };
+    *guard = Some(now);
+
+    let idle_delta = now.0.saturating_sub(prev.0);
+    let kernel_delta = now.1.saturating_sub(prev.1);
+    let user_delta = now.2.saturating_sub(prev.2);
+    let total = kernel_delta + user_delta;
+    if total == 0 {
+        return 0.0;
+    }
+    let busy = total.saturating_sub(idle_delta);
+    ((busy as f64 / total as f64) * 100.0).clamp(0.0, 100.0)
+}
+
+fn mem_stats() -> (u64, u64) {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut ms = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_err() {
+        return (0, 0);
+    }
+    let total = ms.ullTotalPhys;
+    let avail = ms.ullAvailPhys;
+    (total.saturating_sub(avail), total)
+}
+
+fn disk_stats() -> (u64, u64) {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::core::w;
+    let mut free = 0u64;
+    let mut total = 0u64;
+    let ok = unsafe { GetDiskFreeSpaceExW(w!("C:////"), Some(&mut free), Some(&mut total), None) };
+    if ok.is_err() {
+        return (0, 0);
+    }
+    (free, total)
+}
+
+#[tauri::command]
+fn sys_stats() -> SysStats {
+    let (mem_used, mem_total) = mem_stats();
+    let (disk_free, disk_total) = disk_stats();
+    SysStats { cpu: cpu_percent(), mem_used, mem_total, disk_free, disk_total }
+}
+
 /* ================= 总线事件 ================= */
 
 #[derive(Debug, Serialize, Clone)]
@@ -437,7 +532,8 @@ pub fn run() {
             settings_get,
             settings_set,
             media_now,
-            media_act
+            media_act,
+            sys_stats
         ])
         .run(tauri::generate_context!())
         .expect("error while running Shadowmoon Island");
@@ -545,5 +641,26 @@ mod tests {
         let item = to_island_event(&ev).unwrap();
         assert_eq!(item.kind, "bus");
         assert_eq!(item.text, "zip.done");
+    }
+
+    #[test]
+    fn cpu_percent_stays_in_range() {
+        // 第一次只做基线，第二次才有差值；两次都必须在 0~100
+        let a = cpu_percent();
+        assert!((0.0..=100.0).contains(&a), "cpu={a}");
+        std::thread::sleep(Duration::from_millis(120));
+        let b = cpu_percent();
+        assert!((0.0..=100.0).contains(&b), "cpu={b}");
+    }
+
+    #[test]
+    fn memory_and_disk_are_sane() {
+        let (used, total) = mem_stats();
+        assert!(total > 0, "总内存应大于 0");
+        assert!(used <= total, "已用不应超过总量");
+
+        let (free, disk_total) = disk_stats();
+        assert!(disk_total > 0, "系统盘总量应大于 0");
+        assert!(free <= disk_total, "剩余不应超过总量");
     }
 }

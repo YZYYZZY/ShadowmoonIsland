@@ -76,7 +76,7 @@ body {
 }
 
 .island.hover { border-radius: 24px; height: 156px; }
-.island.expanded { border-radius: 20px; height: 342px; }
+.island.expanded { border-radius: 20px; height: 424px; }
 
 @keyframes island-in {
   from { opacity: 0; transform: translateY(-8px) scale(0.96); }
@@ -270,6 +270,152 @@ body {
   gap: 3px;
   padding: 8px 0 4px;
   font-size: 11px;
+}
+
+/* ============ 展开：信息行（天气 / 性能） ============ */
+.info-row {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr 1.2fr 0.85fr;
+  gap: 6px;
+  padding: 0 14px 10px;
+  animation: fade-up 200ms ease;
+}
+
+.info-cell {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.info-cell .label {
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--island-fg-3);
+}
+
+.info-cell b {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--island-fg);
+  line-height: 1.15;
+}
+
+.info-cell .sub {
+  font-size: 9px;
+  color: var(--island-fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 天气格：图标 + 温度 + 描述排成一行 */
+.info-cell.weather {
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 7px;
+}
+
+.info-cell.weather .ico {
+  grid-row: span 2;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.info-cell.weather b { grid-column: 2; }
+
+.mini-rail {
+  height: 2px;
+  margin-top: 4px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.mini-rail i {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--island-gold);
+  transition: width 600ms ease;
+}
+
+/* ============ 展开：信息行（天气 / 性能） ============ */
+.info-row {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr 1.2fr 0.85fr;
+  gap: 6px;
+  padding: 0 14px 10px;
+  animation: fade-up 200ms ease;
+}
+
+.info-cell {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.info-cell .label {
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--island-fg-3);
+}
+
+.info-cell b {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--island-fg);
+  line-height: 1.15;
+}
+
+.info-cell .sub {
+  font-size: 9px;
+  color: var(--island-fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 天气格：图标 + 温度 + 描述排成一行 */
+.info-cell.weather {
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 7px;
+}
+
+.info-cell.weather .ico {
+  grid-row: span 2;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.info-cell.weather b { grid-column: 2; }
+
+.mini-rail {
+  height: 2px;
+  margin-top: 4px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.mini-rail i {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--island-gold);
+  transition: width 600ms ease;
 }
 
 /* ============ 展开：事件流 ============ */
