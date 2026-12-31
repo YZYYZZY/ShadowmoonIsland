@@ -362,7 +362,15 @@ export default function App() {
     <div className="stage" style={{ opacity: settings.opacity }}>
       <div
         className={`island ${phase}`}
-        onDoubleClick={toggleExpand}
+        onMouseDown={(e) => {
+        if (e.button !== 0) return;
+        const el = e.target as HTMLElement;
+        if (el.closest("button, input, a, .app-icon, .icon")) return;
+        void import("@tauri-apps/api/core")
+          .then(({ invoke }) => invoke("win_start_drag"))
+          .catch(() => {});
+      }}
+      onDoubleClick={toggleExpand}
         onClick={() => phase === "idle" && setPhase("hover")}
       >
         {/* ---------- 收起条 ---------- */}

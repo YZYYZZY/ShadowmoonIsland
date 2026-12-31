@@ -482,6 +482,12 @@ fn covenant_answer(accepted: bool, never: bool) -> CovenantView {
     shadowmoon_covenant::answer(accepted, never).into()
 }
 
+/// 主动开始拖动（无边框窗口唯一的移动方式）。
+#[tauri::command]
+fn win_start_drag(window: tauri::Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -561,7 +567,9 @@ pub fn run() {
 
             Ok(())
         })
+
         .invoke_handler(tauri::generate_handler![
+            win_start_drag,
             win_close,
             island_resize,
             island_passthrough,
